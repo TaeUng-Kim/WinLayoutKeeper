@@ -26,13 +26,21 @@ WinLayoutKeeper는 **모니터를 빼기 직전의 배치를 따로 보관**해 
 
 ## 설치
 
-1. [Releases](https://github.com/TaeUng-Kim/WinLayoutKeeper/releases)에서 `WinLayoutKeeper.exe`를 내려받습니다.
+1. [최신 릴리스](https://github.com/TaeUng-Kim/WinLayoutKeeper/releases/latest)에서 `WinLayoutKeeper-v<버전>.exe`를 내려받습니다.
+   (예: `WinLayoutKeeper-v1.1.0.exe`)
    .NET 런타임이 포함돼 있어 **.NET이나 다른 프로그램을 따로 설치할 필요가 없습니다.**
 2. 원하는 폴더(예: `C:\Tools\WinLayoutKeeper`)에 두고 실행합니다.
 3. 작업 표시줄 트레이(^ 안)에 아이콘이 생기고, 다음부터는 로그인하면 자동으로 실행됩니다.
 
 > 서명되지 않은 exe라서 처음 실행할 때 "Windows의 PC 보호" 경고가 뜰 수 있습니다.
 > **추가 정보 → 실행**을 누르면 됩니다.
+
+### 새 버전으로 업데이트
+
+1. 트레이 아이콘 우클릭 → **종료**로 쓰던 버전을 끕니다.
+   (켜 둔 채로 새 버전을 실행하면 "이미 실행 중입니다" 창이 뜨고 실행되지 않습니다.)
+2. 새 버전 exe를 실행합니다. 자동 실행 등록이 새 exe로 바뀌고, 저장된 배치는 그대로 이어집니다.
+3. 예전 버전 exe는 지워도 됩니다.
 
 ## 사용법
 
@@ -77,9 +85,9 @@ exe가 있는 폴더에는 아무 파일도 만들지 않습니다.
 
 ## 제거
 
-트레이 아이콘 우클릭 → **제거** → 열린 폴더에서 `WinLayoutKeeper.exe` 삭제.
+트레이 아이콘 우클릭 → **제거** → 열린 폴더에서 exe 파일(`WinLayoutKeeper-v<버전>.exe`) 삭제.
 
-명령줄에서는 `WinLayoutKeeper.exe --uninstall --yes`로 확인 창 없이 설정을 지울 수 있습니다.
+명령줄에서는 `WinLayoutKeeper-v<버전>.exe --uninstall --yes`로 확인 창 없이 설정을 지울 수 있습니다.
 
 ## 한계
 
@@ -104,7 +112,14 @@ dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile
 # 배포용 (런타임 포함 단일 exe, 약 49MB)
 dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true `
   -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o dist
+
+# 릴리스 첨부용으로 파일 이름에 버전 붙이기 (예: WinLayoutKeeper-v1.1.0.exe)
+$ver = (Get-Item dist\WinLayoutKeeper.exe).VersionInfo.ProductVersion
+Rename-Item dist\WinLayoutKeeper.exe "WinLayoutKeeper-v$ver.exe"
 ```
+
+파일 이름은 바꿔도 동작에 영향이 없습니다. 중복 실행 방지와 자동 실행 등록은 파일 이름과 관계없이 동작하고,
+배치는 `%LOCALAPPDATA%\WinLayoutKeeper`에 저장됩니다.
 
 ### 명령줄 옵션
 
