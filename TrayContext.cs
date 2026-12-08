@@ -38,6 +38,7 @@ internal sealed class TrayContext : ApplicationContext
     private readonly HashSet<IntPtr> _knownWindows = new();
     private readonly Dictionary<IntPtr, DateTime> _pendingNew = new();
     private DateTime _lastDisplayChange = DateTime.MinValue;
+    private DateTime _lastConfigChange = DateTime.MinValue; // 모니터 구성이 실제로 바뀐 마지막 시각
     private int _restoreAttempt;
     private string _currentSignature;
 
@@ -113,7 +114,11 @@ internal sealed class TrayContext : ApplicationContext
         var (liveSig, _) = LayoutManager.GetMonitorSignature();
         WriteLog($"모니터 구성 변경 감지: {_currentSignature} -> {liveSig}, 마지막 배치 저장 {_layout.LastSnapshotTime:HH:mm:ss.fff}");
         // 모니터를 빼는 순간 Windows가 옮긴 창 위치가 저장됐을 수 있어 직전 몇 초 저장분은 버린다.
-        if (liveSig != _currentSignature) _layout.RollBack(_currentSignature, RollBackWindow);
+        if (liveSig != _currentSignature)
+        {
+            _layout.RollBack(_currentSignature, RollBackWindow);
+            _lastConfigChange = DateTime.Now;
+        }
         // 구성이 바뀌기 직전까지 메모리에 저장된 배치를 파일에도 남긴다.
         _layout.Flush();
         _lastDisplayChange = DateTime.Now;
@@ -180,10 +185,16 @@ internal sealed class TrayContext : ApplicationContext
         foreach (var h in windows)
         {
             if (_knownWindows.Contains(h)) continue;
-            if (!placingAllowed) { _knownWindows.Add(h); continue; }
+            // 숨겨져 있던 창이 모니터 구성이 바뀐 뒤 다시 나타나면 시간 제한 없이 원래 자리로 보낸다.
+            bool reshown = _layout.IsReshownWindow(sig, h, _lastConfigChange);
+            if (!placingAllowed && !reshown) { _knownWindows.Add(h); continue; }
             if (!_pendingNew.TryGetValue(h, out var first)) { _pendingNew[h] = now; continue; }
             if (now - first < NewWindowDelay) continue;
-            if (_layout.PlaceNewWindow(sig, h)) WriteLog($"새 창 배치: {Native.GetTitle(h)}");
+            if (reshown)
+            {
+                if (_layout.PlaceReshownWindow(sig, h, _lastConfigChange)) WriteLog($"다시 나타난 창 배치: {Native.GetTitle(h)}");
+            }
+            else if (_layout.PlaceNewWindow(sig, h)) WriteLog($"새 창 배치: {Native.GetTitle(h)}");
             _pendingNew.Remove(h);
             _knownWindows.Add(h);
         }

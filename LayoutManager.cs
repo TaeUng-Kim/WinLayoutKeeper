@@ -15,6 +15,7 @@ internal sealed class WindowEntry
     public WINDOWPLACEMENT Placement;   // 최대화/최소화 창의 복원 위치용
     public DateTime LastSeen;
     public bool FromPreviousSession;    // 파일에서 불러온(재부팅 전) 기록인지
+    public IntPtr LastHwnd;             // 숨겨지기 전에 연결돼 있던 창 (파일에는 저장하지 않음)
 
     public bool IsBound => Hwnd != IntPtr.Zero && IsWindow(Hwnd);
 }
@@ -147,7 +148,8 @@ internal sealed class LayoutManager
             }
         }
         // 닫힌 창 기록은 연결을 끊고, 오래된 것은 버린다.
-        foreach (var e in list) if (e.Hwnd != IntPtr.Zero && !live.Contains(e.Hwnd)) e.Hwnd = IntPtr.Zero;
+        foreach (var e in list)
+            if (e.Hwnd != IntPtr.Zero && !live.Contains(e.Hwnd)) { e.LastHwnd = e.Hwnd; e.Hwnd = IntPtr.Zero; }
         list.RemoveAll(e => DateTime.Now - e.LastSeen > EntryExpiry);
 
         LastSnapshotTime = DateTime.Now;
@@ -163,7 +165,7 @@ internal sealed class LayoutManager
 
     private static WindowEntry Clone(WindowEntry e) => new()
     {
-        Hwnd = e.Hwnd, ExePath = e.ExePath, ClassName = e.ClassName, Title = e.Title, ShowCmd = e.ShowCmd,
+        Hwnd = e.Hwnd, LastHwnd = e.LastHwnd, ExePath = e.ExePath, ClassName = e.ClassName, Title = e.Title, ShowCmd = e.ShowCmd,
         Rect = e.Rect, Placement = e.Placement, LastSeen = e.LastSeen, FromPreviousSession = e.FromPreviousSession,
     };
 
@@ -265,7 +267,7 @@ internal sealed class LayoutManager
             p.ptMaxPosition = new POINT { X = p.ptMaxPosition.X + dx, Y = p.ptMaxPosition.Y + dy };
             result.Add(new WindowEntry
             {
-                Hwnd = e.Hwnd, ExePath = e.ExePath, ClassName = e.ClassName, Title = e.Title,
+                Hwnd = e.Hwnd, LastHwnd = e.LastHwnd, ExePath = e.ExePath, ClassName = e.ClassName, Title = e.Title,
                 FromPreviousSession = e.FromPreviousSession,
                 ShowCmd = e.ShowCmd, Rect = Shift(e.Rect, dx, dy), Placement = p, LastSeen = e.LastSeen,
             });
@@ -347,6 +349,31 @@ internal sealed class LayoutManager
         }
         _diagSignature = null;
         return moved;
+    }
+
+    /// <summary>
+    /// 숨겨져 있다가 다시 나타난 창(알캡처 실행창처럼 트레이로 숨는 창)의 기록을 찾는다.
+    /// 숨겨진 뒤 모니터 구성이 바뀐 경우만 대상: 그 사이 창이 다른 모니터에 뜰 수 있기 때문.
+    /// </summary>
+    private WindowEntry? FindReshownEntry(string signature, IntPtr hWnd, DateTime lastConfigChange)
+    {
+        if (!_layouts.TryGetValue(signature, out var list)) return null;
+        string exe = ExePathOf(hWnd), cls = GetClass(hWnd);
+        return list.FirstOrDefault(e => e.Hwnd == IntPtr.Zero && e.LastHwnd == hWnd
+                                        && e.ExePath == exe && e.ClassName == cls && e.LastSeen < lastConfigChange);
+    }
+
+    public bool IsReshownWindow(string signature, IntPtr hWnd, DateTime lastConfigChange) =>
+        FindReshownEntry(signature, hWnd, lastConfigChange) is not null;
+
+    /// <summary>다시 나타난 창을 숨겨지기 전 자리로 보낸다.</summary>
+    public bool PlaceReshownWindow(string signature, IntPtr hWnd, DateTime lastConfigChange)
+    {
+        var entry = FindReshownEntry(signature, hWnd, lastConfigChange);
+        if (entry is null) return false;
+        entry.Hwnd = hWnd;
+        _diagSignature = signature;
+        try { return Apply(hWnd, entry); } finally { _diagSignature = null; }
     }
 
     /// <summary>새로 나타난 창 하나를 재부팅 전 기록의 자리로 보낸다.</summary>
@@ -431,7 +458,29 @@ internal sealed class LayoutManager
             case SW_SHOWMINIMIZED:
             {
                 // 사용자가 지금 보고 있는 창은 최소화하지 않는다. 최소화된 경우 복원 위치만 맞춘다.
-                if (!iconic) { Diag("  → 건너뜀: 기록은 최소화지만 지금 보이는 창"); return false; }
+                if (!iconic)
+                {
+                    // 사용자가 지금 보고 있는 창은 최소화하지 않되, 기록된 모니터로는 옮긴다.
+                    // (최소화해 둔 창을 노트북만 쓰는 동안 열어 보면 노트북 화면에 남는 문제)
+                    var normal = e.Placement.rcNormalPosition;
+                    if (MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST) == MonitorFromRect(ref normal, MONITOR_DEFAULTTONEAREST))
+                    {
+                        Diag("  → 건너뜀: 기록은 최소화, 지금 보이는 창이 이미 같은 모니터");
+                        return false;
+                    }
+                    const int WPF_RESTORETOMAXIMIZED = 0x2;
+                    bool maximize = zoomed || (e.Placement.flags & WPF_RESTORETOMAXIMIZED) != 0;
+                    var nwp = e.Placement;
+                    nwp.length = Marshal.SizeOf<WINDOWPLACEMENT>();
+                    nwp.showCmd = SW_SHOWNORMAL;
+                    if (zoomed) ShowWindow(hWnd, SW_RESTORE);
+                    SetWindowPlacement(hWnd, ref nwp);
+                    SetWindowPlacement(hWnd, ref nwp);
+                    if (maximize) ShowWindow(hWnd, SW_SHOWMAXIMIZED);
+                    GetWindowRect(hWnd, out var moved);
+                    Log?.Invoke($"최소화 기록 창을 원래 모니터로 이동{(maximize ? "(최대화)" : "")}: {e.Title} -> {moved}");
+                    return true;
+                }
                 var curWp = new WINDOWPLACEMENT { length = Marshal.SizeOf<WINDOWPLACEMENT>() };
                 GetWindowPlacement(hWnd, ref curWp);
                 if (curWp.rcNormalPosition.SameAs(e.Placement.rcNormalPosition)) { Diag("  → 건너뜀: 복원 위치 같음"); return false; }
