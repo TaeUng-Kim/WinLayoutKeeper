@@ -22,7 +22,8 @@ internal sealed class TrayContext : ApplicationContext
     public static readonly string DataDir = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), AppName);
     private static readonly string LogPath = Path.Combine(DataDir, "WinLayoutKeeper.log");
-    public static readonly string Version = typeof(TrayContext).Assembly.GetName().Version?.ToString(3) ?? "?";
+    private const string ReleasesUrl = "https://github.com/TaeUng-Kim/WinLayoutKeeper/releases/latest";
+    public static readonly string Version =typeof(TrayContext).Assembly.GetName().Version?.ToString(3) ?? "?";
     private static readonly string[] DataFiles = { "layouts.bin", "layouts.bin.tmp", "WinLayoutKeeper.log" };
 
     private readonly LayoutManager _layout;
@@ -58,6 +59,15 @@ internal sealed class TrayContext : ApplicationContext
         _autoStartItem.Click += (_, _) => ToggleAutoStart();
 
         var menu = new ContextMenuStrip();
+        // 맨 위: 프로그램 이름과 버전 (누르면 GitHub 릴리스 페이지에서 최신 버전 확인)
+        var versionItem = new ToolStripMenuItem($"{AppName} v{Version}")
+        {
+            ToolTipText = "눌러서 GitHub에서 최신 버전 확인",
+        };
+        versionItem.Font = new Font(versionItem.Font, FontStyle.Bold);
+        versionItem.Click += (_, _) => System.Diagnostics.Process.Start(
+            new System.Diagnostics.ProcessStartInfo(ReleasesUrl) { UseShellExecute = true });
+        menu.Items.Add(versionItem);
         menu.Items.Add(_statusItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("지금 배치 저장", null, (_, _) => SaveNow());
