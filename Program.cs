@@ -23,15 +23,12 @@ internal static class Program
             return 0;
         }
 
-        using var mutex = new Mutex(true, @"Local\WinLayoutKeeper_SingleInstance", out bool isNew);
-        if (!isNew)
-        {
-            MessageBox.Show("WinLayoutKeeper가 이미 실행 중입니다.", "WinLayoutKeeper",
-                MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return 0;
-        }
-
         ApplicationConfiguration.Initialize();
+
+        // 이미 실행 중이면 버전을 비교한다. 더 새로운 버전이면 확인 후 교체 (--replace: 묻지 않고 교체)
+        using var mutex = InstanceGuard.Acquire(replaceWithoutAsking: args.Contains("--replace"));
+        if (mutex is null) return 0;
+
         Application.Run(new TrayContext());
         return 0;
     }

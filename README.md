@@ -37,10 +37,15 @@ WinLayoutKeeper는 **모니터를 빼기 직전의 배치를 따로 보관**해 
 
 ### 새 버전으로 업데이트
 
-1. 트레이 아이콘 우클릭 → **종료**로 쓰던 버전을 끕니다.
-   (켜 둔 채로 새 버전을 실행하면 "이미 실행 중입니다" 창이 뜨고 실행되지 않습니다.)
-2. 새 버전 exe를 실행합니다. 자동 실행 등록이 새 exe로 바뀌고, 저장된 배치는 그대로 이어집니다.
+1. 새 버전 exe를 실행합니다.
+2. "실행 중인 프로그램을 종료하고 새 버전으로 바꿀까요?" 창에서 **예**를 누릅니다.
+   쓰던 버전이 배치를 저장하고 종료된 뒤 새 버전이 실행됩니다.
+   자동 실행 등록은 새 exe로 바뀌고, 저장된 배치는 그대로 이어집니다.
 3. 예전 버전 exe는 지워도 됩니다.
+
+- 실행 중인 것과 같은 버전이나 **더 예전 버전**을 실행하면, 실행 중인 버전과 파일 위치를 알려 주고 바로 꺼집니다.
+- v1.1.0 이하를 쓰고 있다면 버전을 알 수 없어 자동으로 바뀌지 않습니다.
+  이때는 트레이 아이콘 우클릭 → **종료** 후 새 버전을 실행해 주세요. (한 번만 하면 됩니다)
 
 ## 사용법
 
@@ -79,7 +84,7 @@ WinLayoutKeeper는 **모니터를 빼기 직전의 배치를 따로 보관**해 
 | `%LOCALAPPDATA%\WinLayoutKeeper\layouts.bin` | 모니터 구성별 창 배치 (프로그램 경로, 창 제목, 위치) |
 | `%LOCALAPPDATA%\WinLayoutKeeper\WinLayoutKeeper.log` | 복원·이동 기록 (1MB 넘으면 새로 씀) |
 | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\WinLayoutKeeper` | 로그인 시 자동 실행 |
-| `HKCU\Software\WinLayoutKeeper` | 첫 실행 여부 |
+| `HKCU\Software\WinLayoutKeeper` | 첫 실행 여부, 실행 중인 버전·파일 위치 (종료하면 지움) |
 
 exe가 있는 폴더에는 아무 파일도 만들지 않습니다.
 
@@ -126,14 +131,16 @@ Rename-Item dist\WinLayoutKeeper.exe "WinLayoutKeeper-v$ver.exe"
 | 옵션 | 동작 |
 |---|---|
 | `--test` | 저장→복원→비교, 구성 옮겨 쓰기, 파일 왕복을 시험하고 결과를 `%TEMP%\wlk_test_result.txt`에 기록 |
-| `--uninstall --yes` | 확인 창 없이 설정·배치 파일 삭제 |
+| `--uninstall --yes` | 확인 창 없이 설정·배치 파일 삭제 (트레이 프로그램을 먼저 종료한 뒤 사용) |
+| `--replace` | 실행 중인 것보다 새 버전이면 묻지 않고 교체 |
 | `--make-icon <ico> [png]` | 아이콘 파일 생성 |
 
 ## 소스 구성
 
 | 파일 | 내용 |
 |---|---|
-| `Program.cs` | 진입점, 중복 실행 방지, 명령줄 옵션 |
+| `Program.cs` | 진입점, 명령줄 옵션 |
+| `InstanceGuard.cs` | 중복 실행 방지, 실행 중 버전 비교·새 버전으로 교체 |
 | `TrayContext.cs` | 트레이 메뉴, 주기적 저장, 모니터 변경 감지, 자동 실행, 제거, 로그 |
 | `LayoutManager.cs` | 창 배치 저장·복원, 구성 옮겨 쓰기, `layouts.bin` 읽기·쓰기 |
 | `DisplayInfo.cs` | 노트북 내장 화면과 외부 모니터 구분 |

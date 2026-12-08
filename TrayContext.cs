@@ -82,6 +82,7 @@ internal sealed class TrayContext : ApplicationContext
 
         EnsureFirstRunAutoStart();
         _autoStartItem.Checked = IsAutoStartEnabled();
+        InstanceGuard.WriteRunning();
 
         _tickTimer = new System.Windows.Forms.Timer { Interval = 1000 };
         _tickTimer.Tick += (_, _) => Tick();
@@ -133,8 +134,17 @@ internal sealed class TrayContext : ApplicationContext
     }
 
     /// <summary>1초마다: 새 창 자리 잡아 주기 + 배치 저장.</summary>
+    private readonly EventWaitHandle _quitSignal = InstanceGuard.CreateQuitSignal();
+
     private void Tick()
     {
+        // 새 버전이 교체를 요청하면 배치를 파일에 남기고 종료한다.
+        if (_quitSignal.WaitOne(0))
+        {
+            WriteLog("새 버전의 교체 요청으로 종료");
+            ExitApp();
+            return;
+        }
         if (_pauseItem.Checked || _restoreTimer.Enabled) return;
         if (DateTime.Now - _lastDisplayChange < SettleTime) return;
 
@@ -349,6 +359,7 @@ internal sealed class TrayContext : ApplicationContext
     {
         WriteLog("종료");
         if (!_uninstalled) _layout.Flush();
+        InstanceGuard.ClearRunning();
         SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
         _tickTimer.Stop();
         _restoreTimer.Stop();
