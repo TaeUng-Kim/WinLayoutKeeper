@@ -27,7 +27,7 @@ WinLayoutKeeper는 **모니터를 빼기 직전의 배치를 따로 보관**해 
 ## 설치
 
 1. [Releases](https://github.com/TaeUng-Kim/WinLayoutKeeper/releases)에서 `WinLayoutKeeper.exe`를 내려받습니다.
-   .NET 런타임이 포함돼 있어 따로 설치할 것이 없습니다.
+   .NET 런타임이 포함돼 있어 **.NET이나 다른 프로그램을 따로 설치할 필요가 없습니다.**
 2. 원하는 폴더(예: `C:\Tools\WinLayoutKeeper`)에 두고 실행합니다.
 3. 작업 표시줄 트레이(^ 안)에 아이콘이 생기고, 다음부터는 로그인하면 자동으로 실행됩니다.
 
@@ -89,9 +89,12 @@ exe가 있는 폴더에는 아무 파일도 만들지 않습니다.
 - 관리자 권한으로 실행된 창은 옮기지 못할 수 있습니다.
 - 모니터를 뽑기 직전 1초 안에 바꾼 배치는 저장되지 않았을 수 있습니다.
 
-## 빌드
+## 빌드 (개발자용)
 
-[.NET 10 SDK](https://dotnet.microsoft.com/download)가 필요합니다.
+> 프로그램을 **쓰기만** 할 때는 이 항목이 필요 없습니다. [Releases](https://github.com/TaeUng-Kim/WinLayoutKeeper/releases)의 exe에는
+> .NET 런타임이 포함돼 있어 아무것도 설치하지 않아도 실행됩니다.
+
+소스 코드에서 직접 빌드하려면 [.NET 10 SDK](https://dotnet.microsoft.com/download)가 필요합니다.
 
 ```powershell
 # 개발용 (.NET 10 Desktop Runtime 필요, 약 200KB)
