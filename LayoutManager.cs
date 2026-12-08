@@ -126,6 +126,11 @@ internal sealed class LayoutManager
         PruneExeCache(live);
         int count = 0;
 
+        // [진단] 창이 다른 모니터로 옮겨진 채 기록되는 순간을 로그로 남긴다.
+        var mons = ParseSignature(signature);
+        var prevMon = list.Where(e => e.Hwnd != IntPtr.Zero && live.Contains(e.Hwnd))
+                          .GroupBy(e => e.Hwnd).ToDictionary(g => g.Key, g => MonitorIndexOf(mons, Basis(g.First())));
+
         // 살아 있는 창과 연결된 기록은 지우고 새로 만든다.
         list.RemoveAll(e => e.Hwnd != IntPtr.Zero && live.Contains(e.Hwnd));
         foreach (var hWnd in windows)
@@ -134,15 +139,55 @@ internal sealed class LayoutManager
             if (e is null) continue;
             list.Add(e);
             count++;
+            if (prevMon.TryGetValue(hWnd, out int before))
+            {
+                int after = MonitorIndexOf(mons, Basis(e));
+                if (before != after)
+                    Log?.Invoke($"[진단] 모니터 바뀐 채 저장: {Short(e.Title)} 모니터{before + 1}->{after + 1} 상태={e.ShowCmd} {e.Rect} ({signature})");
+            }
         }
         // 닫힌 창 기록은 연결을 끊고, 오래된 것은 버린다.
         foreach (var e in list) if (e.Hwnd != IntPtr.Zero && !live.Contains(e.Hwnd)) e.Hwnd = IntPtr.Zero;
         list.RemoveAll(e => DateTime.Now - e.LastSeen > EntryExpiry);
 
         LastSnapshotTime = DateTime.Now;
+        // 되돌리기용 기록: 최근 몇 초 동안의 배치 사본을 보관한다.
+        _history.Enqueue((LastSnapshotTime.Value, signature, list.Select(Clone).ToList()));
+        while (_history.Count > 0 && LastSnapshotTime.Value - _history.Peek().time > HistoryKeep) _history.Dequeue();
         SaveToFile();
         return count;
     }
+
+    private static readonly TimeSpan HistoryKeep = TimeSpan.FromSeconds(20);
+    private readonly Queue<(DateTime time, string sig, List<WindowEntry> list)> _history = new();
+
+    private static WindowEntry Clone(WindowEntry e) => new()
+    {
+        Hwnd = e.Hwnd, ExePath = e.ExePath, ClassName = e.ClassName, Title = e.Title, ShowCmd = e.ShowCmd,
+        Rect = e.Rect, Placement = e.Placement, LastSeen = e.LastSeen, FromPreviousSession = e.FromPreviousSession,
+    };
+
+    /// <summary>
+    /// 모니터를 빼는 순간 Windows가 창을 먼저 옮기고, 그 위치가 저장될 수 있다.
+    /// 구성 변경을 감지하면 직전 <paramref name="window"/> 동안 저장한 내용을 버리고 그 전 배치로 되돌린다.
+    /// </summary>
+    public void RollBack(string signature, TimeSpan window)
+    {
+        var cutoff = DateTime.Now - window;
+        var older = _history.Where(h => h.sig == signature && h.time <= cutoff).ToList();
+        if (older.Count == 0)
+        {
+            Log?.Invoke($"되돌리기 없음: {window.TotalSeconds:0}초 이전 기록 없음 ({signature})");
+            return;
+        }
+        var (time, _, list) = older[^1];
+        _layouts[signature] = list.Select(Clone).ToList();
+        _history.Clear();
+        Log?.Invoke($"최근 {window.TotalSeconds:0}초 저장분을 버리고 {time:HH:mm:ss} 배치로 되돌림 ({signature})");
+    }
+
+    private static RECT Basis(WindowEntry e) => e.ShowCmd == SW_SHOWMINIMIZED ? e.Placement.rcNormalPosition : e.Rect;
+    private static string Short(string t) => t.Length > 40 ? t[..40] + "…" : t;
 
     public bool HasLayout(string signature) => _layouts.TryGetValue(signature, out var l) && l.Count > 0;
 
@@ -291,10 +336,16 @@ internal sealed class LayoutManager
             string exe = ExePathOf(hWnd), cls = GetClass(hWnd);
             var entry = list.FirstOrDefault(e => e.Hwnd == hWnd && e.ExePath == exe && e.ClassName == cls)
                         ?? FindPreviousSessionEntry(list, hWnd);
-            if (entry is null) continue;
+            if (entry is null)
+            {
+                if (IsNormalAppWindow(hWnd)) Log?.Invoke($"[진단] 기록 없음(건너뜀): {Short(GetTitle(hWnd))}");
+                continue;
+            }
             entry.Hwnd = hWnd;
+            _diagSignature = signature;
             if (Apply(hWnd, entry)) moved++;
         }
+        _diagSignature = null;
         return moved;
     }
 
@@ -335,11 +386,26 @@ internal sealed class LayoutManager
     }
 
     /// <summary>창 하나를 기록된 상태로 옮긴다. 이미 같은 위치면 건드리지 않는다.</summary>
+    private string? _diagSignature; // 복원 중일 때만 설정: 건너뛴 이유를 로그로 남긴다.
+
+    private void Diag(string msg) { if (_diagSignature != null) Log?.Invoke("[진단] " + msg); }
+
+    private string MonNo(RECT r) =>
+        _diagSignature is null ? "?" : (MonitorIndexOf(ParseSignature(_diagSignature), r) + 1).ToString();
+
     private bool Apply(IntPtr hWnd, WindowEntry e)
     {
         const uint flags = SWP_NOZORDER | SWP_NOACTIVATE;
         GetWindowRect(hWnd, out var cur);
         bool iconic = IsIconic(hWnd), zoomed = IsZoomed(hWnd);
+        string state = iconic ? "최소화" : zoomed ? "최대화" : "보통";
+        var curBasis = cur;
+        if (iconic)
+        {
+            var cwp = new WINDOWPLACEMENT { length = Marshal.SizeOf<WINDOWPLACEMENT>() };
+            if (GetWindowPlacement(hWnd, ref cwp)) curBasis = cwp.rcNormalPosition;
+        }
+        Diag($"대상: {Short(e.Title)} 현재 {state} 모니터{MonNo(curBasis)} {cur} / 기록 상태={e.ShowCmd} 모니터{MonNo(Basis(e))} {e.Rect} (기록 {e.LastSeen:HH:mm:ss})");
 
         switch (e.ShowCmd)
         {
@@ -347,7 +413,10 @@ internal sealed class LayoutManager
             {
                 var target = e.Rect;
                 if (zoomed && MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST) == MonitorFromRect(ref target, MONITOR_DEFAULTTONEAREST))
+                {
+                    Diag("  → 건너뜀: 이미 같은 모니터에서 최대화");
                     return false;
+                }
                 var wp = e.Placement;
                 wp.length = Marshal.SizeOf<WINDOWPLACEMENT>();
                 wp.showCmd = SW_SHOWNORMAL;
@@ -355,16 +424,17 @@ internal sealed class LayoutManager
                 SetWindowPlacement(hWnd, ref wp);
                 SetWindowPlacement(hWnd, ref wp);
                 ShowWindow(hWnd, SW_SHOWMAXIMIZED);
-                Log?.Invoke($"최대화 복원: {e.Title}");
+                GetWindowRect(hWnd, out var after);
+                Log?.Invoke($"최대화 복원: {e.Title} -> {after}");
                 return true;
             }
             case SW_SHOWMINIMIZED:
             {
                 // 사용자가 지금 보고 있는 창은 최소화하지 않는다. 최소화된 경우 복원 위치만 맞춘다.
-                if (!iconic) return false;
+                if (!iconic) { Diag("  → 건너뜀: 기록은 최소화지만 지금 보이는 창"); return false; }
                 var curWp = new WINDOWPLACEMENT { length = Marshal.SizeOf<WINDOWPLACEMENT>() };
                 GetWindowPlacement(hWnd, ref curWp);
-                if (curWp.rcNormalPosition.SameAs(e.Placement.rcNormalPosition)) return false;
+                if (curWp.rcNormalPosition.SameAs(e.Placement.rcNormalPosition)) { Diag("  → 건너뜀: 복원 위치 같음"); return false; }
                 var wp = e.Placement;
                 wp.length = Marshal.SizeOf<WINDOWPLACEMENT>();
                 wp.showCmd = SW_SHOWMINNOACTIVE;
@@ -373,7 +443,7 @@ internal sealed class LayoutManager
             }
             default:
             {
-                if (!iconic && !zoomed && cur.SameAs(e.Rect)) return false;
+                if (!iconic && !zoomed && cur.SameAs(e.Rect)) { Diag("  → 건너뜀: 위치 같음"); return false; }
                 if (iconic || zoomed) ShowWindow(hWnd, SW_RESTORE);
                 var r = e.Rect;
                 // 배율(DPI)이 다른 모니터로 옮기면 앱이 크기를 다시 계산하므로 두 번 적용한다.

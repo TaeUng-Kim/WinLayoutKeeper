@@ -10,6 +10,7 @@ internal sealed class TrayContext : ApplicationContext
 
     // 모니터 구성이 바뀐 뒤 이 시간 동안은 저장하지 않는다 (Windows가 창을 옮기는 중일 수 있음).
     private static readonly TimeSpan SettleTime = TimeSpan.FromSeconds(8);
+    private static readonly TimeSpan RollBackWindow = TimeSpan.FromSeconds(5);
     // 새 창이 뜬 뒤 프로그램이 스스로 자리 잡을 시간을 준 다음 옮긴다.
     private static readonly TimeSpan NewWindowDelay = TimeSpan.FromSeconds(1.5);
     // 새 창을 재부팅 전 자리로 보내는 기능은 프로그램 시작 후 이 시간 동안만 동작한다.
@@ -109,7 +110,10 @@ internal sealed class TrayContext : ApplicationContext
 
     private void OnDisplayChanged(object? sender, EventArgs e)
     {
-        WriteLog("모니터 구성 변경 감지");
+        var (liveSig, _) = LayoutManager.GetMonitorSignature();
+        WriteLog($"모니터 구성 변경 감지: {_currentSignature} -> {liveSig}, 마지막 배치 저장 {_layout.LastSnapshotTime:HH:mm:ss.fff}");
+        // 모니터를 빼는 순간 Windows가 옮긴 창 위치가 저장됐을 수 있어 직전 몇 초 저장분은 버린다.
+        if (liveSig != _currentSignature) _layout.RollBack(_currentSignature, RollBackWindow);
         // 구성이 바뀌기 직전까지 메모리에 저장된 배치를 파일에도 남긴다.
         _layout.Flush();
         _lastDisplayChange = DateTime.Now;
