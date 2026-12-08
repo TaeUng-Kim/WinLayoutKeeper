@@ -14,8 +14,7 @@
     <Description>모니터를 뺐다 다시 꽂아도 창 배치를 원래대로 복원하는 트레이 프로그램</Description>
     <Copyright>Copyright (c) 2026 TaeUng Kim</Copyright>
     <ApplicationIcon>app.ico</ApplicationIcon>
-    <!-- 저장소가 SHA-256 방식이라 SourceLink가 커밋 해시를 인식하지 못해 빌드가 실패한다. 이 프로그램엔 필요 없으므로 끈다. -->
-    <EnableSourceLink>false</EnableSourceLink>
+    <!-- 제품 버전에 커밋 해시를 붙이지 않는다 (exe 속성·트레이에 "1.1.0"으로만 표시) -->
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
 
