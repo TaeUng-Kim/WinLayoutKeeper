@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <AssemblyName>WinLayoutKeeper</AssemblyName>
+    <RootNamespace>WinLayoutKeeper</RootNamespace>
+    <Version>1.0.0</Version>
+    <Product>WinLayoutKeeper</Product>
+    <Description>모니터를 뺐다 다시 꽂아도 창 배치를 원래대로 복원하는 트레이 프로그램</Description>
+    <Copyright>Copyright (c) 2026 TaeUng Kim</Copyright>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+  </PropertyGroup>
+
+</Project>

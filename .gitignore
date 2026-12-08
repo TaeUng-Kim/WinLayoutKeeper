@@ -1,0 +1,10 @@
+bin/
+obj/
+publish/
+배포/
+dist/
+*.user
+.vs/
+*.log
+layouts.bin
+layouts.bin.tmp

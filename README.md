@@ -1,0 +1,125 @@
+<p align="center">
+  <img src="icon_preview.png" width="96" alt="WinLayoutKeeper 아이콘">
+</p>
+
+# WinLayoutKeeper
+
+노트북에 모니터를 연결해서 쓰다가 회의 때문에 모니터를 뺐다가 다시 꽂으면,
+**창들이 원래 있던 모니터의 원래 자리로 돌아오게** 해 주는 Windows 트레이 프로그램입니다.
+
+Windows의 "모니터 연결을 기준으로 창 위치 기억" 옵션은 노트북만 쓰는 동안 창을 옮기면
+그 위치를 새로 기억해 버려서 원래 배치로 돌아오지 않습니다.
+WinLayoutKeeper는 **모니터를 빼기 직전의 배치를 따로 보관**해 두기 때문에,
+노트북에서 창을 아무리 옮겨도 다시 연결하면 원래 배치로 돌아옵니다.
+
+## 주요 기능
+
+- 모니터가 2대 이상 연결돼 있으면 창 배치를 **1초마다 자동 저장**
+- 노트북만 쓰는 동안(화면 1개)에는 저장하지 않음 → 모니터 배치가 덮어써지지 않음
+- 모니터를 다시 꽂으면 **자동 복원** (늦게 자리 잡는 창을 위해 2.5초 간격으로 두 번)
+- 일반 창, 화면에 스냅한 창, 최대화한 창, 최소화한 창 모두 복원
+- **모니터 구성별로 따로 기억** (회사 자리 3대, 회의실 프로젝터 등)
+- 모니터 순서만 바뀐 새 구성은 기존 배치를 모니터 순서에 맞게 옮겨 씀
+- 재부팅 후에도 배치 유지, 로그인 직후 다시 연 프로그램을 예전 자리로 보냄
+- Windows 로그인 시 자동 실행, 관리자 권한 불필요, 인터넷 연결 없음
+- CPU 사용량 거의 0% (창 30개 기준 저장 1회 약 2.5ms)
+
+## 설치
+
+1. [Releases](https://github.com/TaeUng-Kim/WinLayoutKeeper/releases)에서 `WinLayoutKeeper.exe`를 내려받습니다.
+   .NET 런타임이 포함돼 있어 따로 설치할 것이 없습니다.
+2. 원하는 폴더(예: `C:\Tools\WinLayoutKeeper`)에 두고 실행합니다.
+3. 작업 표시줄 트레이(^ 안)에 아이콘이 생기고, 다음부터는 로그인하면 자동으로 실행됩니다.
+
+> 서명되지 않은 exe라서 처음 실행할 때 "Windows의 PC 보호" 경고가 뜰 수 있습니다.
+> **추가 정보 → 실행**을 누르면 됩니다.
+
+## 사용법
+
+설치 후에는 따로 할 일이 없습니다. 모니터를 연결한 상태에서 평소처럼 창을 배치하고,
+회의 때 모니터를 뺐다가 돌아와서 다시 꽂으면 됩니다.
+
+### 트레이 메뉴 (아이콘 우클릭)
+
+| 메뉴 | 동작 |
+|---|---|
+| 지금 배치 저장 | 현재 배치를 바로 저장 |
+| 지금 배치 복원 | 저장된 배치로 바로 복원 (아이콘 더블클릭도 같음) |
+| 자동 저장 일시 중지 | 잠시 배치를 바꿔 쓸 때 기존 배치를 보호 |
+| Windows 로그인 시 자동 실행 | 자동 실행 켜기/끄기 |
+| 저장 폴더 열기 | 배치 파일·로그가 있는 폴더 열기 |
+| 제거 | 설정·배치 파일을 지우고 종료 (확인 창 표시) |
+| 종료 | 프로그램 종료 |
+
+## 동작 방식
+
+| 상황 | 동작 |
+|---|---|
+| 모니터 2대 이상 연결 | 1초마다 배치를 메모리에 저장, 파일에는 최대 1분에 한 번 기록 |
+| 모니터 해제 (화면 1개) | 저장 중단. 해제 직전 배치를 파일에 즉시 기록 |
+| 모니터 재연결 | 2.5초 뒤 복원, 2.5초 뒤 한 번 더 복원. 그 뒤 8초 지나서 저장 재개 |
+| 로그인 직후 10분 | 재부팅 전 기록과 제목까지 같은 일반 창을 예전 자리로 보냄 |
+
+- 모니터 구성은 각 모니터의 **위치와 해상도**로 구분합니다.
+- 업무 중 새로 연 창(메일 창, 캡처 결과창 등)은 옮기지 않습니다.
+
+## 만드는 파일과 설정
+
+| 위치 | 내용 |
+|---|---|
+| `%LOCALAPPDATA%\WinLayoutKeeper\layouts.bin` | 모니터 구성별 창 배치 (프로그램 경로, 창 제목, 위치) |
+| `%LOCALAPPDATA%\WinLayoutKeeper\WinLayoutKeeper.log` | 복원·이동 기록 (1MB 넘으면 새로 씀) |
+| `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\WinLayoutKeeper` | 로그인 시 자동 실행 |
+| `HKCU\Software\WinLayoutKeeper` | 첫 실행 여부 |
+
+exe가 있는 폴더에는 아무 파일도 만들지 않습니다.
+
+## 제거
+
+트레이 아이콘 우클릭 → **제거** → 열린 폴더에서 `WinLayoutKeeper.exe` 삭제.
+
+명령줄에서는 `WinLayoutKeeper.exe --uninstall --yes`로 확인 창 없이 설정을 지울 수 있습니다.
+
+## 한계
+
+- 모니터를 빼 둔 동안 **닫은 창**은 되돌리지 않습니다.
+- 재부팅 후에는 창을 제목으로 구분하므로, 제목이 바뀐 창(예: 다른 탭이 열린 브라우저 창)은 예전 자리로 가지 않습니다.
+  대부분의 프로그램은 스스로 창 위치를 기억하므로 실사용에는 영향이 적습니다.
+- 해상도가 같은 모니터 두 대의 좌우 순서만 바꾼 경우에는 어느 모니터인지 구분할 수 없습니다.
+- 관리자 권한으로 실행된 창은 옮기지 못할 수 있습니다.
+- 모니터를 뽑기 직전 1초 안에 바꾼 배치는 저장되지 않았을 수 있습니다.
+
+## 빌드
+
+[.NET 10 SDK](https://dotnet.microsoft.com/download)가 필요합니다.
+
+```powershell
+# 개발용 (.NET 10 Desktop Runtime 필요, 약 200KB)
+dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o publish
+
+# 배포용 (런타임 포함 단일 exe, 약 49MB)
+dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true `
+  -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o dist
+```
+
+### 명령줄 옵션
+
+| 옵션 | 동작 |
+|---|---|
+| `--test` | 저장→복원→비교, 구성 옮겨 쓰기, 파일 왕복을 시험하고 결과를 `%TEMP%\wlk_test_result.txt`에 기록 |
+| `--uninstall --yes` | 확인 창 없이 설정·배치 파일 삭제 |
+| `--make-icon <ico> [png]` | 아이콘 파일 생성 |
+
+## 소스 구성
+
+| 파일 | 내용 |
+|---|---|
+| `Program.cs` | 진입점, 중복 실행 방지, 명령줄 옵션 |
+| `TrayContext.cs` | 트레이 메뉴, 주기적 저장, 모니터 변경 감지, 자동 실행, 제거, 로그 |
+| `LayoutManager.cs` | 창 배치 저장·복원, 구성 옮겨 쓰기, `layouts.bin` 읽기·쓰기 |
+| `Native.cs` | Win32 API 선언 |
+| `IconArt.cs` | 아이콘 그리기 |
+
+## 변경 이력
+
+[CHANGELOG.md](CHANGELOG.md)를 참고하세요.
