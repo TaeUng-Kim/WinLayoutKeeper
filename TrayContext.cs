@@ -38,7 +38,8 @@ internal sealed class TrayContext : ApplicationContext
     private readonly HashSet<IntPtr> _knownWindows = new();
     private readonly Dictionary<IntPtr, DateTime> _pendingNew = new();
     private DateTime _lastDisplayChange = DateTime.MinValue;
-    private DateTime _lastConfigChange = DateTime.MinValue; // 모니터 구성이 실제로 바뀐 마지막 시각
+    private DateTime _lastConfigChange = DateTime.MinValue;
+    private Dictionary<IntPtr, Native.RECT>? _restoreBaseline; // 모니터 구성이 실제로 바뀐 마지막 시각
     private int _restoreAttempt;
     private string _currentSignature;
 
@@ -124,6 +125,9 @@ internal sealed class TrayContext : ApplicationContext
         _lastDisplayChange = DateTime.Now;
         _restoreAttempt = 0;
         _restoreTimer.Stop();
+        // 모니터는 한 대씩 빠지거나 붙어서 변경이 2~3초 간격으로 이어진다. 중간 구성에서 복원하지 않도록
+        // 마지막 변경 뒤 4초 동안 더 바뀌지 않을 때 복원한다.
+        _restoreTimer.Interval = 4000;
         _restoreTimer.Start(); // 연결 직후엔 모니터가 아직 준비되지 않았을 수 있어 잠시 기다린다.
     }
 
@@ -138,12 +142,14 @@ internal sealed class TrayContext : ApplicationContext
         if (external) _layout.TryAdoptLayout(sig);
         if (external && _layout.HasLayout(sig))
         {
-            int n = _layout.Restore(sig);
+            // 2회차는 1회차 직후 사용자가 직접 옮긴 창(지금 잡고 있는 창)을 건드리지 않는다.
+            int n = _layout.Restore(sig, _restoreAttempt == 0 ? null : _restoreBaseline);
+            _restoreBaseline = LayoutManager.CurrentRects();
             WriteLog($"자동 복원 {_restoreAttempt + 1}회차: 창 {n}개 이동 ({sig})");
             if (_restoreAttempt == 0)
                 _tray.ShowBalloonTip(2000, AppName, $"모니터 배치를 복원했습니다 (창 {n}개).", ToolTipIcon.Info);
             // 늦게 자리 잡는 창이 있어 한 번 더 복원한다.
-            if (++_restoreAttempt < 2) _restoreTimer.Start();
+            if (++_restoreAttempt < 2) { _restoreTimer.Interval = 2500; _restoreTimer.Start(); }
         }
         // 복원이 끝난 시점의 창들은 이미 처리한 것으로 본다.
         _knownWindows.Clear();

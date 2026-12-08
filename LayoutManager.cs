@@ -329,18 +329,40 @@ internal sealed class LayoutManager
     /// 현재 열린 창들을 저장된 배치로 되돌린다.
     /// 같은 창(핸들)으로 기록된 창만 옮긴다. 예외로, 재부팅 전 기록과 제목까지 똑같은 일반 창은 그 자리로 보낸다.
     /// </summary>
-    public int Restore(string signature)
+    /// <summary>지금 보이는 창들의 위치 (복원 직후 기준점용).</summary>
+    public static Dictionary<IntPtr, RECT> CurrentRects()
+    {
+        var d = new Dictionary<IntPtr, RECT>();
+        foreach (var h in GetAppWindows()) if (GetWindowRect(h, out var r)) d[h] = r;
+        return d;
+    }
+
+    /// <param name="baseline">
+    /// 앞선 복원 직후의 창 위치. 주어지면 그 뒤로 사용자가 직접 옮긴 창은 건너뛴다 (2회차 복원용).
+    /// </param>
+    public int Restore(string signature, Dictionary<IntPtr, RECT>? baseline = null)
     {
         if (!_layouts.TryGetValue(signature, out var list)) return 0;
         int moved = 0;
         foreach (var hWnd in GetAppWindows())
         {
+            if (baseline != null && baseline.TryGetValue(hWnd, out var was)
+                && GetWindowRect(hWnd, out var now) && !now.SameAs(was) && !IsIconic(hWnd)
+                && GetForegroundWindow() == hWnd)
+            {
+                Log?.Invoke($"[진단] 건너뜀: 복원 뒤 사용자가 옮긴 창 {Short(GetTitle(hWnd))}");
+                continue;
+            }
             string exe = ExePathOf(hWnd), cls = GetClass(hWnd);
             var entry = list.FirstOrDefault(e => e.Hwnd == hWnd && e.ExePath == exe && e.ClassName == cls)
+                        // 모니터를 빼는 사이 잠깐 숨겨져 연결이 끊긴 창 (알캡처 실행창 등)
+                        ?? list.Where(e => e.Hwnd == IntPtr.Zero && e.LastHwnd == hWnd && e.ExePath == exe && e.ClassName == cls)
+                               .OrderByDescending(e => e.LastSeen).FirstOrDefault()
                         ?? FindPreviousSessionEntry(list, hWnd);
             if (entry is null)
             {
-                if (IsNormalAppWindow(hWnd)) Log?.Invoke($"[진단] 기록 없음(건너뜀): {Short(GetTitle(hWnd))}");
+                if (IsNormalAppWindow(hWnd) || list.Any(e => e.ExePath == exe && e.ClassName == cls))
+                    Log?.Invoke($"[진단] 기록 없음(건너뜀): {Short(GetTitle(hWnd))}");
                 continue;
             }
             entry.Hwnd = hWnd;
@@ -420,7 +442,35 @@ internal sealed class LayoutManager
     private string MonNo(RECT r) =>
         _diagSignature is null ? "?" : (MonitorIndexOf(ParseSignature(_diagSignature), r) + 1).ToString();
 
+    /// <summary>창 상태(위치·복원 위치·최대화/최소화)를 비교용으로 읽는다.</summary>
+    private static (RECT rect, RECT normal, bool zoomed, bool iconic) StateOf(IntPtr hWnd)
+    {
+        GetWindowRect(hWnd, out var r);
+        var wp = new WINDOWPLACEMENT { length = Marshal.SizeOf<WINDOWPLACEMENT>() };
+        GetWindowPlacement(hWnd, ref wp);
+        return (r, wp.rcNormalPosition, IsZoomed(hWnd), IsIconic(hWnd));
+    }
+
+    private static bool SameState((RECT rect, RECT normal, bool zoomed, bool iconic) a, (RECT rect, RECT normal, bool zoomed, bool iconic) b) =>
+        a.rect.SameAs(b.rect) && a.normal.SameAs(b.normal) && a.zoomed == b.zoomed && a.iconic == b.iconic;
+
+    /// <summary>
+    /// 창을 옮기고, 실제로 바뀌었는지 확인한다. 관리자 권한으로 실행된 창은 일반 권한 프로그램이 옮길 수 없어
+    /// 아무 변화가 없으므로, 이동한 것으로 세지 않고 로그에 남긴다.
+    /// </summary>
     private bool Apply(IntPtr hWnd, WindowEntry e)
+    {
+        var before = StateOf(hWnd);
+        if (!ApplyCore(hWnd, e)) return false;
+        if (SameState(before, StateOf(hWnd)))
+        {
+            Log?.Invoke($"이동 실패 (관리자 권한 창 등): {e.Title}");
+            return false;
+        }
+        return true;
+    }
+
+    private bool ApplyCore(IntPtr hWnd, WindowEntry e)
     {
         const uint flags = SWP_NOZORDER | SWP_NOACTIVATE;
         GetWindowRect(hWnd, out var cur);
