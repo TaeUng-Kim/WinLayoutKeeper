@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -9,11 +9,14 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <AssemblyName>WinLayoutKeeper</AssemblyName>
     <RootNamespace>WinLayoutKeeper</RootNamespace>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <Product>WinLayoutKeeper</Product>
     <Description>모니터를 뺐다 다시 꽂아도 창 배치를 원래대로 복원하는 트레이 프로그램</Description>
     <Copyright>Copyright (c) 2026 TaeUng Kim</Copyright>
     <ApplicationIcon>app.ico</ApplicationIcon>
+    <!-- 저장소가 SHA-256 방식이라 SourceLink가 커밋 해시를 인식하지 못해 빌드가 실패한다. 이 프로그램엔 필요 없으므로 끈다. -->
+    <EnableSourceLink>false</EnableSourceLink>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
 
 </Project>

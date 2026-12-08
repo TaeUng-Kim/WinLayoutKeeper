@@ -46,6 +46,9 @@ internal static class Program
         var lm = new LayoutManager(path) { Log = log.Add };
         var (sig, count) = LayoutManager.GetMonitorSignature();
         log.Add($"모니터 {count}대: {sig}");
+        var dc = DisplayInfo.GetCounts();
+        log.Add(dc is { } d ? $"내장 화면 {d.internalCount}개, 외부 모니터 {d.externalCount}대 → 저장 대상: {DisplayInfo.HasExternalMonitor(count)}"
+                            : "화면 종류 조회 실패 (화면 수 기준으로 판단)");
         log.Add($"저장한 창: {lm.Snapshot(sig)}개");
         log.Add($"복원으로 이동한 창: {lm.Restore(sig)}개 (0이어야 정상)");
         var diffs = lm.Verify(sig);

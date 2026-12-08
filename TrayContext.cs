@@ -1,4 +1,4 @@
-using Microsoft.Win32;
+﻿using Microsoft.Win32;
 
 namespace WinLayoutKeeper;
 
@@ -49,7 +49,7 @@ internal sealed class TrayContext : ApplicationContext
         SystemEvents.SessionEnding += (_, _) => _layout.Flush();
         (_currentSignature, int startCount) = LayoutManager.GetMonitorSignature();
         WriteLog($"시작 (v{Version}). 모니터 구성: {_currentSignature}");
-        if (startCount >= 2) _layout.TryAdoptLayout(_currentSignature);
+        if (DisplayInfo.HasExternalMonitor(startCount)) _layout.TryAdoptLayout(_currentSignature);
 
         _statusItem = new ToolStripMenuItem("상태: 시작 중") { Enabled = false };
         _pauseItem = new ToolStripMenuItem("자동 저장 일시 중지");
@@ -114,8 +114,9 @@ internal sealed class TrayContext : ApplicationContext
         _currentSignature = sig;
         _lastDisplayChange = DateTime.Now;
 
-        if (count >= 2) _layout.TryAdoptLayout(sig);
-        if (count >= 2 && _layout.HasLayout(sig))
+        bool external = DisplayInfo.HasExternalMonitor(count);
+        if (external) _layout.TryAdoptLayout(sig);
+        if (external && _layout.HasLayout(sig))
         {
             int n = _layout.Restore(sig);
             WriteLog($"자동 복원 {_restoreAttempt + 1}회차: 창 {n}개 이동 ({sig})");
@@ -143,8 +144,9 @@ internal sealed class TrayContext : ApplicationContext
             OnDisplayChanged(this, EventArgs.Empty); // 이벤트보다 먼저 변경을 감지한 경우
             return;
         }
-        // 노트북 단독(모니터 1개) 상태에서는 아무것도 저장/이동하지 않는다.
-        if (count < 2) return;
+        // 노트북 내장 화면만 켜져 있으면 아무것도 저장/이동하지 않는다.
+        // 외부 모니터가 1대라도 있으면(덮개를 닫고 외부 모니터 1대만 쓰는 경우 포함) 저장한다.
+        if (!DisplayInfo.HasExternalMonitor(count)) return;
 
         // 새로 뜬 창을 재부팅 전 자리로 보낸다. 프로그램 시작(=보통 로그인) 직후 일정 시간 동안만 한다.
         // 평소 업무 중에 새로 여는 창(메일 창, 캡처 결과창 등)은 건드리지 않는다.
@@ -183,7 +185,7 @@ internal sealed class TrayContext : ApplicationContext
     private void RestoreNow()
     {
         var (sig, count) = LayoutManager.GetMonitorSignature();
-        if (count >= 2) _layout.TryAdoptLayout(sig);
+        if (DisplayInfo.HasExternalMonitor(count)) _layout.TryAdoptLayout(sig);
         if (!_layout.HasLayout(sig))
         {
             _tray.ShowBalloonTip(2000, AppName, "현재 모니터 구성으로 저장된 배치가 없습니다.", ToolTipIcon.Info);
