@@ -8,8 +8,8 @@ internal static class Native
     public const int SW_SHOWNORMAL = 1;
     public const int SW_SHOWMINIMIZED = 2;
     public const int SW_SHOWMAXIMIZED = 3;
+    public const int SW_SHOWNOACTIVATE = 4;
     public const int SW_SHOWMINNOACTIVE = 7;
-    public const int SW_RESTORE = 9;
     public const int GWL_EXSTYLE = -20;
     public const long WS_EX_TOOLWINDOW = 0x00000080L;
     public const int GW_OWNER = 4;
@@ -62,7 +62,20 @@ internal static class Native
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr hWnd);
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr result);
+
+    /// <summary>창이 응답하지 않는지. 응답 없는 창을 옮기면 그 창이 깨어날 때까지 이 프로그램도 멈춘다.</summary>
+    public static bool IsNotResponding(IntPtr hWnd)
+    {
+        const uint WM_NULL = 0, SMTO_ABORTIFHUNG = 2;
+        const int ERROR_ACCESS_DENIED = 5; // 관리자 권한 창: 응답 여부를 알 수 없으므로 멈춘 것으로 보지 않는다.
+        return SendMessageTimeout(hWnd, WM_NULL, IntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG, 300, out _) == IntPtr.Zero
+            && Marshal.GetLastWin32Error() != ERROR_ACCESS_DENIED && IsWindow(hWnd);
+    }
+
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hWnd, int cmd);
     [DllImport("user32.dll")] public static extern int GetWindowTextLength(IntPtr hWnd);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]

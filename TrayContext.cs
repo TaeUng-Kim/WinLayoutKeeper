@@ -25,7 +25,7 @@ internal sealed class TrayContext : ApplicationContext
     private static readonly string LogPath = Path.Combine(DataDir, "WinLayoutKeeper.log");
     private const string ReleasesUrl = "https://github.com/TaeUng-Kim/WinLayoutKeeper/releases/latest";
     public static readonly string Version =typeof(TrayContext).Assembly.GetName().Version?.ToString(3) ?? "?";
-    private static readonly string[] DataFiles = { "layouts.bin", "layouts.bin.tmp", "WinLayoutKeeper.log" };
+    private static readonly string[] DataFiles = { "layouts.bin", "layouts.bin.tmp", "layouts.bin.bak", "layouts.bin.bad", "WinLayoutKeeper.log" };
 
     private readonly LayoutManager _layout;
     private readonly NotifyIcon _tray;
@@ -41,6 +41,7 @@ internal sealed class TrayContext : ApplicationContext
     private DateTime _lastConfigChange = DateTime.MinValue;
     private Dictionary<IntPtr, Native.RECT>? _restoreBaseline; // 모니터 구성이 실제로 바뀐 마지막 시각
     private int _restoreAttempt;
+    private DateTime _sessionEndingUntil = DateTime.MinValue;
     private string _currentSignature;
 
     public TrayContext()
@@ -49,8 +50,6 @@ internal sealed class TrayContext : ApplicationContext
         MigrateFromExeFolder();
         _layout = new LayoutManager(Path.Combine(DataDir, "layouts.bin")) { Log = WriteLog };
         _layout.LoadFromFile();
-        // 로그오프·종료 때 마지막 배치를 파일에 남긴다.
-        SystemEvents.SessionEnding += (_, _) => _layout.Flush();
         (_currentSignature, int startCount) = LayoutManager.GetMonitorSignature();
         WriteLog($"시작 (v{Version}). 모니터 구성: {_currentSignature}");
         if (DisplayInfo.HasExternalMonitor(startCount)) _layout.TryAdoptLayout(_currentSignature);
@@ -104,8 +103,19 @@ internal sealed class TrayContext : ApplicationContext
         _restoreTimer = new System.Windows.Forms.Timer { Interval = 2500 };
         _restoreTimer.Tick += (_, _) => DelayedRestore();
 
+        // SystemEvents는 구독할 때의 스레드로 이벤트를 보내 준다. 컨트롤을 만들기 전에 구독하면
+        // 다른 스레드에서 실행되어 1초 주기 저장과 겹칠 수 있으므로, 반드시 메뉴·타이머를 만든 뒤에 구독한다.
         SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
+        SystemEvents.SessionEnding += OnSessionEnding;
         UpdateStatus();
+    }
+
+    /// <summary>로그오프·종료 때 마지막 배치를 파일에 남긴다.</summary>
+    private void OnSessionEnding(object? sender, SessionEndingEventArgs e)
+    {
+        _layout.Flush();
+        // 이후 창들이 하나씩 닫히는 모습이 저장되지 않게 한다. 종료가 취소되면 1분 뒤 다시 저장한다.
+        _sessionEndingUntil = DateTime.Now.AddMinutes(1);
     }
 
     // ── 모니터 변경 처리 ─────────────────────────────
@@ -171,6 +181,7 @@ internal sealed class TrayContext : ApplicationContext
             return;
         }
         if (_pauseItem.Checked || _restoreTimer.Enabled) return;
+        if (DateTime.Now < _sessionEndingUntil) return;
         if (DateTime.Now - _lastDisplayChange < SettleTime) return;
 
         var (sig, count) = LayoutManager.GetMonitorSignature();
@@ -182,6 +193,8 @@ internal sealed class TrayContext : ApplicationContext
         // 노트북 내장 화면만 켜져 있으면 아무것도 저장/이동하지 않는다.
         // 외부 모니터가 1대라도 있으면(덮개를 닫고 외부 모니터 1대만 쓰는 경우 포함) 저장한다.
         if (!DisplayInfo.HasExternalMonitor(count)) return;
+
+        _layout.RetryNotResponding();
 
         // 새로 뜬 창을 재부팅 전 자리로 보낸다. 프로그램 시작(=보통 로그인) 직후 일정 시간 동안만 한다.
         // 평소 업무 중에 새로 여는 창(메일 창, 캡처 결과창 등)은 건드리지 않는다.
@@ -392,6 +405,7 @@ internal sealed class TrayContext : ApplicationContext
         if (!_uninstalled) _layout.Flush();
         InstanceGuard.ClearRunning();
         SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
+        SystemEvents.SessionEnding -= OnSessionEnding;
         _tickTimer.Stop();
         _restoreTimer.Stop();
         _tray.Visible = false;

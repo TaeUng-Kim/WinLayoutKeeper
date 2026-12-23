@@ -29,7 +29,7 @@ WinLayoutKeeper는 **모니터를 빼기 직전의 배치를 따로 보관**해 
 ## 설치
 
 1. [최신 릴리스](https://github.com/TaeUng-Kim/WinLayoutKeeper/releases/latest)에서 `WinLayoutKeeper-v<버전>.exe`를 내려받습니다.
-   (예: `WinLayoutKeeper-v1.3.4.exe`)
+   (예: `WinLayoutKeeper-v1.3.6.exe`)
    .NET 런타임이 포함돼 있어 **.NET이나 다른 프로그램을 따로 설치할 필요가 없습니다.**
 2. 원하는 폴더(예: `C:\Tools\WinLayoutKeeper`)에 두고 실행합니다.
    자동 실행은 실행한 exe 위치로 등록되므로, 다운로드 폴더처럼 나중에 지울 수 있는 곳에서 실행하지 마세요.
@@ -93,6 +93,7 @@ WinLayoutKeeper는 **모니터를 빼기 직전의 배치를 따로 보관**해 
 | 위치 | 내용 |
 |---|---|
 | `%LOCALAPPDATA%\WinLayoutKeeper\layouts.bin` | 모니터 구성별 창 배치 (프로그램 경로, 창 제목, 위치) |
+| `%LOCALAPPDATA%\WinLayoutKeeper\layouts.bin.bak` | 직전 배치 파일. `layouts.bin`이 손상되면 대신 사용 |
 | `%LOCALAPPDATA%\WinLayoutKeeper\WinLayoutKeeper.log` | 복원·이동 기록 (1MB 넘으면 새로 씀) |
 | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\WinLayoutKeeper` | 로그인 시 자동 실행 |
 | `HKCU\Software\WinLayoutKeeper` | 첫 실행 여부, 실행 중인 버전·파일 위치 (종료하면 지움) |
@@ -130,7 +131,7 @@ dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile
 dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true `
   -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o dist
 
-# 릴리스 첨부용으로 파일 이름에 버전 붙이기 (예: WinLayoutKeeper-v1.3.4.exe)
+# 릴리스 첨부용으로 파일 이름에 버전 붙이기 (예: WinLayoutKeeper-v1.3.6.exe)
 $ver = (Get-Item dist\WinLayoutKeeper.exe).VersionInfo.ProductVersion
 Rename-Item dist\WinLayoutKeeper.exe "WinLayoutKeeper-v$ver.exe"
 ```

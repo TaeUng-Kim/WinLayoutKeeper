@@ -133,9 +133,15 @@ internal sealed class LayoutManager
                           .GroupBy(e => e.Hwnd).ToDictionary(g => g.Key, g => MonitorIndexOf(mons, Basis(g.First())));
 
         // 살아 있는 창과 연결된 기록은 지우고 새로 만든다.
-        list.RemoveAll(e => e.Hwnd != IntPtr.Zero && live.Contains(e.Hwnd));
+        // 응답이 없어 아직 못 옮긴 창은 지금 위치가 틀린 위치이므로, 기존 기록을 그대로 둔다.
+        list.RemoveAll(e => e.Hwnd != IntPtr.Zero && live.Contains(e.Hwnd) && !_retry.ContainsKey(e.Hwnd));
+        // 숨었다가 다시 나타난 창은 지금 상태로 새로 기록하므로, 숨기 전 기록은 버린다.
+        // (남겨 두면 트레이로 숨을 때마다 쌓여서, 나타날 때마다 예전 자리로 보내게 된다)
+        list.RemoveAll(e => e.Hwnd == IntPtr.Zero && e.LastHwnd != IntPtr.Zero && live.Contains(e.LastHwnd)
+                            && e.ExePath == ExePathOf(e.LastHwnd) && e.ClassName == GetClass(e.LastHwnd));
         foreach (var hWnd in windows)
         {
+            if (_retry.ContainsKey(hWnd)) continue;
             var e = Capture(hWnd);
             if (e is null) continue;
             list.Add(e);
@@ -151,6 +157,8 @@ internal sealed class LayoutManager
         foreach (var e in list)
             if (e.Hwnd != IntPtr.Zero && !live.Contains(e.Hwnd)) { e.LastHwnd = e.Hwnd; e.Hwnd = IntPtr.Zero; }
         list.RemoveAll(e => DateTime.Now - e.LastSeen > EntryExpiry);
+        // 완전히 닫힌 창은, 같은 창의 더 새로운 기록이 있으면 버린다. 재부팅 전 기록은 아직 안 뜬 창의 것일 수 있어 둔다.
+        RemoveOlderDuplicates(list, e => e.Hwnd == IntPtr.Zero && !e.FromPreviousSession && !IsWindow(e.LastHwnd));
 
         LastSnapshotTime = DateTime.Now;
         // 되돌리기용 기록: 최근 몇 초 동안의 배치 사본을 보관한다.
@@ -185,7 +193,42 @@ internal sealed class LayoutManager
         var (time, _, list) = older[^1];
         _layouts[signature] = list.Select(Clone).ToList();
         _history.Clear();
+        _retry.Clear();
         Log?.Invoke($"최근 {window.TotalSeconds:0}초 저장분을 버리고 {time:HH:mm:ss} 배치로 되돌림 ({signature})");
+    }
+
+    // 같은 저장 때 함께 기록된 창들은 LastSeen이 거의 같다. 이보다 오래된 같은 창의 기록은 예전 것으로 본다.
+    private static readonly TimeSpan SameSnapshot = TimeSpan.FromSeconds(2);
+
+    /// <summary>실행 파일·창 종류·제목이 같은 기록 중 가장 새로운 묶음보다 오래된 것을 지운다.</summary>
+    private static int RemoveOlderDuplicates(List<WindowEntry> list, Func<WindowEntry, bool> removable)
+    {
+        var newest = new Dictionary<(string, string, string), DateTime>();
+        foreach (var e in list)
+        {
+            var key = (e.ExePath, e.ClassName, e.Title);
+            if (!newest.TryGetValue(key, out var t) || e.LastSeen > t) newest[key] = e.LastSeen;
+        }
+        return list.RemoveAll(e => newest[(e.ExePath, e.ClassName, e.Title)] - e.LastSeen > SameSnapshot && removable(e));
+    }
+
+    // ── 응답 없는 창 ───────────────────────────────
+
+    private static readonly TimeSpan RetryPeriod = TimeSpan.FromMinutes(5);
+    private readonly Dictionary<IntPtr, (WindowEntry entry, bool keepMinimized, DateTime until)> _retry = new();
+
+    /// <summary>응답이 없어 옮기지 못한 창이 다시 응답하면 기록된 자리로 보낸다 (1초마다 호출).</summary>
+    public void RetryNotResponding()
+    {
+        foreach (var (hWnd, r) in _retry.ToList())
+        {
+            bool expired = DateTime.Now > r.until;
+            if (IsWindow(hWnd) && !expired && IsNotResponding(hWnd)) continue;
+            _retry.Remove(hWnd);
+            if (!IsWindow(hWnd)) continue;
+            if (expired) Log?.Invoke($"응답 없는 창 옮기기 포기: {r.entry.Title}");
+            else if (Apply(hWnd, r.entry, r.keepMinimized)) Log?.Invoke($"응답을 되찾은 창 배치: {r.entry.Title}");
+        }
     }
 
     private static RECT Basis(WindowEntry e) => e.ShowCmd == SW_SHOWMINIMIZED ? e.Placement.rcNormalPosition : e.Rect;
@@ -344,11 +387,13 @@ internal sealed class LayoutManager
     {
         if (!_layouts.TryGetValue(signature, out var list)) return 0;
         int moved = 0;
+        _retry.Clear();
         foreach (var hWnd in GetAppWindows())
         {
+            // 최소화된 창의 좌표는 -32000이다. 앞선 복원 때 보이던 창이 지금 최소화돼 있으면 사용자가 내린 것이다.
             if (baseline != null && baseline.TryGetValue(hWnd, out var was)
-                && GetWindowRect(hWnd, out var now) && !now.SameAs(was) && !IsIconic(hWnd)
-                && GetForegroundWindow() == hWnd)
+                && GetWindowRect(hWnd, out var now) && !now.SameAs(was)
+                && (IsIconic(hWnd) ? was.Left > -32000 : GetForegroundWindow() == hWnd))
             {
                 Log?.Invoke($"[진단] 건너뜀: 복원 뒤 사용자가 옮긴 창 {Short(GetTitle(hWnd))}");
                 continue;
@@ -381,8 +426,9 @@ internal sealed class LayoutManager
     {
         if (!_layouts.TryGetValue(signature, out var list)) return null;
         string exe = ExePathOf(hWnd), cls = GetClass(hWnd);
-        return list.FirstOrDefault(e => e.Hwnd == IntPtr.Zero && e.LastHwnd == hWnd
-                                        && e.ExePath == exe && e.ClassName == cls && e.LastSeen < lastConfigChange);
+        var latest = list.Where(e => e.Hwnd == IntPtr.Zero && e.LastHwnd == hWnd && e.ExePath == exe && e.ClassName == cls)
+                         .OrderByDescending(e => e.LastSeen).FirstOrDefault();
+        return latest is not null && latest.LastSeen < lastConfigChange ? latest : null;
     }
 
     public bool IsReshownWindow(string signature, IntPtr hWnd, DateTime lastConfigChange) =>
@@ -395,7 +441,7 @@ internal sealed class LayoutManager
         if (entry is null) return false;
         entry.Hwnd = hWnd;
         _diagSignature = signature;
-        try { return Apply(hWnd, entry); } finally { _diagSignature = null; }
+        try { return Apply(hWnd, entry, keepMinimized: true); } finally { _diagSignature = null; }
     }
 
     /// <summary>새로 나타난 창 하나를 재부팅 전 기록의 자리로 보낸다.</summary>
@@ -405,7 +451,7 @@ internal sealed class LayoutManager
         var entry = FindPreviousSessionEntry(list, hWnd);
         if (entry is null) return false;
         entry.Hwnd = hWnd;
-        return Apply(hWnd, entry);
+        return Apply(hWnd, entry, keepMinimized: true);
     }
 
     /// <summary>
@@ -419,8 +465,12 @@ internal sealed class LayoutManager
         string exe = ExePathOf(hWnd), cls = GetClass(hWnd), title = GetTitle(hWnd);
         var matches = list.Where(e => e.FromPreviousSession && !e.IsBound
                                       && e.ExePath == exe && e.ClassName == cls && e.Title == title).ToList();
-        // 같은 제목 기록이 여러 개면 어느 것인지 알 수 없으니 옮기지 않는다.
-        return matches.Count == 1 ? matches[0] : null;
+        if (matches.Count == 0) return null;
+        // 가장 최근에 함께 저장된 기록만 본다. 그 안에서도 자리가 서로 다르면 어느 것인지 알 수 없으니 옮기지 않는다.
+        var last = matches.Max(e => e.LastSeen);
+        var recent = matches.Where(e => last - e.LastSeen <= SameSnapshot).ToList();
+        var first = recent[0];
+        return recent.All(e => e.ShowCmd == first.ShowCmd && Basis(e).SameAs(Basis(first))) ? first : null;
     }
 
     /// <summary>크기 조절 테두리·최대화 버튼·제목 표시줄이 있고 항상 위가 아닌, 일반 작업 창인지.</summary>
@@ -443,30 +493,66 @@ internal sealed class LayoutManager
         _diagSignature is null ? "?" : (MonitorIndexOf(ParseSignature(_diagSignature), r) + 1).ToString();
 
     /// <summary>창 상태(위치·복원 위치·최대화/최소화)를 비교용으로 읽는다.</summary>
-    private static (RECT rect, RECT normal, bool zoomed, bool iconic) StateOf(IntPtr hWnd)
+    private static (RECT rect, RECT normal, bool zoomed, bool iconic, int flags) StateOf(IntPtr hWnd)
     {
         GetWindowRect(hWnd, out var r);
         var wp = new WINDOWPLACEMENT { length = Marshal.SizeOf<WINDOWPLACEMENT>() };
         GetWindowPlacement(hWnd, ref wp);
-        return (r, wp.rcNormalPosition, IsZoomed(hWnd), IsIconic(hWnd));
+        return (r, wp.rcNormalPosition, IsZoomed(hWnd), IsIconic(hWnd), wp.flags);
     }
 
-    private static bool SameState((RECT rect, RECT normal, bool zoomed, bool iconic) a, (RECT rect, RECT normal, bool zoomed, bool iconic) b) =>
-        a.rect.SameAs(b.rect) && a.normal.SameAs(b.normal) && a.zoomed == b.zoomed && a.iconic == b.iconic;
+    private static bool SameState((RECT rect, RECT normal, bool zoomed, bool iconic, int flags) a, (RECT rect, RECT normal, bool zoomed, bool iconic, int flags) b) =>
+        a.rect.SameAs(b.rect) && a.normal.SameAs(b.normal) && a.zoomed == b.zoomed && a.iconic == b.iconic && a.flags == b.flags;
 
     /// <summary>
     /// 창을 옮기고, 실제로 바뀌었는지 확인한다. 관리자 권한으로 실행된 창은 일반 권한 프로그램이 옮길 수 없어
     /// 아무 변화가 없으므로, 이동한 것으로 세지 않고 로그에 남긴다.
     /// </summary>
-    private bool Apply(IntPtr hWnd, WindowEntry e)
+    /// <param name="keepMinimized">
+    /// true면 최소화된 창을 펼치지 않고 나중에 열릴 위치만 맞춘다 (새로 뜨거나 다시 나타난 창).
+    /// 모니터 재연결 복원은 false: Windows가 모니터를 뺄 때 최소화한 창을 다시 펼쳐야 한다.
+    /// </param>
+    private bool Apply(IntPtr hWnd, WindowEntry e, bool keepMinimized = false)
     {
+        if (IsNotResponding(hWnd))
+        {
+            _retry[hWnd] = (e, keepMinimized, DateTime.Now + RetryPeriod);
+            Log?.Invoke($"응답 없는 창이라 나중에 옮김: {e.Title}");
+            return false;
+        }
         var before = StateOf(hWnd);
-        if (!ApplyCore(hWnd, e)) return false;
+        var foreground = GetForegroundWindow();
+        bool applied = keepMinimized && IsIconic(hWnd) ? ApplyMinimized(hWnd, e) : ApplyCore(hWnd, e);
+        // 최대화(SW_SHOWMAXIMIZED)는 창을 활성화한다. 사용자가 쓰던 창으로 포커스를 돌려놓는다.
+        if (applied && foreground != IntPtr.Zero && foreground != hWnd && GetForegroundWindow() == hWnd)
+            SetForegroundWindow(foreground);
+        if (!applied) return false;
         if (SameState(before, StateOf(hWnd)))
         {
             Log?.Invoke($"이동 실패 (관리자 권한 창 등): {e.Title}");
             return false;
         }
+        return true;
+    }
+
+    /// <summary>최소화된 창을 최소화된 채로 두고, 나중에 열릴 위치만 기록에 맞춘다.</summary>
+    private bool ApplyMinimized(IntPtr hWnd, WindowEntry e)
+    {
+        const int WPF_RESTORETOMAXIMIZED = 0x2;
+        var cur = new WINDOWPLACEMENT { length = Marshal.SizeOf<WINDOWPLACEMENT>() };
+        if (!GetWindowPlacement(hWnd, ref cur)) return false;
+        var wp = e.Placement;
+        bool maximize = e.ShowCmd == SW_SHOWMAXIMIZED || (e.ShowCmd == SW_SHOWMINIMIZED && (wp.flags & WPF_RESTORETOMAXIMIZED) != 0);
+        if (cur.rcNormalPosition.SameAs(wp.rcNormalPosition) && ((cur.flags & WPF_RESTORETOMAXIMIZED) != 0) == maximize)
+        {
+            Diag($"건너뜀: {Short(e.Title)} 최소화 상태이고 복원 위치 같음");
+            return false;
+        }
+        wp.length = Marshal.SizeOf<WINDOWPLACEMENT>();
+        wp.flags = maximize ? WPF_RESTORETOMAXIMIZED : 0;
+        wp.showCmd = SW_SHOWMINNOACTIVE;
+        SetWindowPlacement(hWnd, ref wp);
+        Log?.Invoke($"최소화 상태 유지, 열릴 위치만 맞춤: {e.Title} -> {wp.rcNormalPosition}");
         return true;
     }
 
@@ -496,8 +582,8 @@ internal sealed class LayoutManager
                 }
                 var wp = e.Placement;
                 wp.length = Marshal.SizeOf<WINDOWPLACEMENT>();
-                wp.showCmd = SW_SHOWNORMAL;
-                if (zoomed || iconic) ShowWindow(hWnd, SW_RESTORE);
+                wp.showCmd = SW_SHOWNOACTIVATE;
+                if (zoomed || iconic) ShowWindow(hWnd, SW_SHOWNOACTIVATE);
                 SetWindowPlacement(hWnd, ref wp);
                 SetWindowPlacement(hWnd, ref wp);
                 ShowWindow(hWnd, SW_SHOWMAXIMIZED);
@@ -522,8 +608,8 @@ internal sealed class LayoutManager
                     bool maximize = zoomed || (e.Placement.flags & WPF_RESTORETOMAXIMIZED) != 0;
                     var nwp = e.Placement;
                     nwp.length = Marshal.SizeOf<WINDOWPLACEMENT>();
-                    nwp.showCmd = SW_SHOWNORMAL;
-                    if (zoomed) ShowWindow(hWnd, SW_RESTORE);
+                    nwp.showCmd = SW_SHOWNOACTIVATE;
+                    if (zoomed) ShowWindow(hWnd, SW_SHOWNOACTIVATE);
                     SetWindowPlacement(hWnd, ref nwp);
                     SetWindowPlacement(hWnd, ref nwp);
                     if (maximize) ShowWindow(hWnd, SW_SHOWMAXIMIZED);
@@ -543,7 +629,9 @@ internal sealed class LayoutManager
             default:
             {
                 if (!iconic && !zoomed && cur.SameAs(e.Rect)) { Diag("  → 건너뜀: 위치 같음"); return false; }
-                if (iconic || zoomed) ShowWindow(hWnd, SW_RESTORE);
+                if (iconic || zoomed) ShowWindow(hWnd, SW_SHOWNOACTIVATE);
+                // 최대화였다가 최소화된 창은 먼저 최대화로 돌아오므로, 한 번 더 보통 창으로 바꾼다.
+                if (IsZoomed(hWnd)) ShowWindow(hWnd, SW_SHOWNOACTIVATE);
                 var r = e.Rect;
                 // 배율(DPI)이 다른 모니터로 옮기면 앱이 크기를 다시 계산하므로 두 번 적용한다.
                 SetWindowPos(hWnd, IntPtr.Zero, r.Left, r.Top, r.Width, r.Height, flags);
@@ -614,13 +702,19 @@ internal sealed class LayoutManager
     private void SaveToFile(bool force = false)
     {
         if (!force && DateTime.Now - _lastFileWrite < FileWriteInterval) return;
-        var data = Serialize();
-        if (_lastSaved is not null && data.AsSpan().SequenceEqual(_lastSaved)) return; // 바뀐 게 없으면 쓰지 않는다.
-        _lastFileWrite = DateTime.Now;
         try
         {
+            var data = Serialize();
+            if (_lastSaved is not null && data.AsSpan().SequenceEqual(_lastSaved)) return; // 바뀐 게 없으면 쓰지 않는다.
+            _lastFileWrite = DateTime.Now;
             string tmp = _filePath + ".tmp";
-            File.WriteAllBytes(tmp, data);
+            using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write))
+            {
+                fs.Write(data);
+                fs.Flush(flushToDisk: true); // 갑자기 전원이 꺼져도 빈 파일로 바뀌지 않도록 디스크까지 쓴다.
+            }
+            // 직전 파일은 .bak으로 남겨, 파일이 손상되면 불러올 때 대신 쓴다.
+            if (File.Exists(_filePath)) File.Move(_filePath, _filePath + ".bak", overwrite: true);
             File.Move(tmp, _filePath, overwrite: true);
             _lastSaved = data;
         }
@@ -629,11 +723,26 @@ internal sealed class LayoutManager
 
     public void LoadFromFile()
     {
-        if (!File.Exists(_filePath)) return;
+        string bak = _filePath + ".bak";
+        if (File.Exists(_filePath))
+        {
+            if (TryLoad(_filePath)) return;
+            // 손상된 파일은 .bad로 치워 둔다. 그대로 두면 다음 저장 때 정상인 .bak을 덮어쓴다.
+            try { File.Move(_filePath, _filePath + ".bad", overwrite: true); }
+            catch (Exception ex) { Log?.Invoke($"손상된 파일 옮기기 실패: {ex.Message}"); }
+        }
+        if (File.Exists(bak) && TryLoad(bak)) Log?.Invoke("백업 파일(layouts.bin.bak)의 배치를 사용합니다.");
+    }
+
+    /// <summary>파일 하나를 읽는다. 끝까지 정상으로 읽었을 때만 배치를 바꾼다.</summary>
+    private bool TryLoad(string path)
+    {
         try
         {
-            using var r = new BinaryReader(File.OpenRead(_filePath));
-            if (r.ReadUInt32() != FileMagic || r.ReadInt32() != FileVersion) { Log?.Invoke("layouts.bin 형식이 달라 무시합니다."); return; }
+            var loaded = new Dictionary<string, List<WindowEntry>>();
+            int removed = 0;
+            using var r = new BinaryReader(File.OpenRead(path));
+            if (r.ReadUInt32() != FileMagic || r.ReadInt32() != FileVersion) { Log?.Invoke($"{Path.GetFileName(path)} 형식이 달라 무시합니다."); return false; }
             int sigCount = r.ReadInt32();
             for (int i = 0; i < sigCount; i++)
             {
@@ -657,10 +766,14 @@ internal sealed class LayoutManager
                     e.FromPreviousSession = true;
                     list.Add(e);
                 }
-                _layouts[sig] = list;
+                removed += RemoveOlderDuplicates(list, _ => true);
+                loaded[sig] = list;
             }
-            Log?.Invoke($"layouts.bin 불러옴: 모니터 구성 {sigCount}개");
+            _layouts.Clear();
+            foreach (var (sig, list) in loaded) _layouts[sig] = list;
+            Log?.Invoke($"{Path.GetFileName(path)} 불러옴: 모니터 구성 {sigCount}개, 창 기록 {loaded.Values.Sum(l => l.Count)}개 (중복 {removed}개 정리)");
+            return true;
         }
-        catch (Exception ex) { Log?.Invoke($"불러오기 실패: {ex.Message}"); }
+        catch (Exception ex) { Log?.Invoke($"{Path.GetFileName(path)} 불러오기 실패: {ex.Message}"); return false; }
     }
 }
